@@ -25,6 +25,7 @@ import {
     callResult, errorResult, heldResult, initializeResult, rpcError, rpcRequestOf, rpcResult, toolName, toolsOf,
     RPC_INVALID_REQUEST, RPC_METHOD_NOT_FOUND, RPC_PARSE_ERROR, type McpTool, type ToolSource,
 } from './methods/mcp.js';
+import { completionChunks, openaiError, sseData } from './methods/openai.js';
 
 /** Expose rows read per call. Any size works -- the loop reads until a short page -- this one makes it one call for any real api. */
 const EXPOSE_PAGE = 500;
@@ -201,8 +202,8 @@ interface Target {
     readonly rows: readonly ExposeRow[];
     /** The hosts of the sites served on this api (serve.cdn records naming it): the only origins a call's `client.site` may be. */
     readonly sites: readonly string[];
-    /** How it is spoken (serve.api.protocol): REST, or MCP whose tools are the same rows. */
-    readonly protocol: 'rest' | 'mcp';
+    /** How it is spoken (serve.api.protocol): REST, MCP whose tools are the same rows, or OpenAI's HTTP API. */
+    readonly protocol: 'rest' | 'mcp' | 'openai';
 }
 
 /** How one call through the gateway ended: it ran, or it was held for a decision. */
@@ -764,11 +765,12 @@ export class ApiGateway {
      * before matchPath compares them, or every generated client's calls would 404 while only the
      * hardcoded "/api/_describe" special case worked.
      */
-    private findRoute(target: Target, req: http.IncomingMessage): Route | undefined {
+    /** The row a request's method and path reach. `base` is what comes before a contract's path: /api, or nothing on an openai api. */
+    private findRoute(target: Target, req: http.IncomingMessage, base: string = API_BASE): Route | undefined {
         const method = (req.method ?? 'GET').toUpperCase();
         const fullPath = (req.url ?? '/').split('?')[0] ?? '/';
-        if (!fullPath.startsWith(API_BASE)) return undefined;
-        const urlPath = fullPath.slice(API_BASE.length) || '/';
+        if (!fullPath.startsWith(base)) return undefined;
+        const urlPath = fullPath.slice(base.length) || '/';
 
         // The most specific match, not the first: /repos/one must reach find_one even when the
         // row for get (/repos/:id) was added earlier.
@@ -1229,6 +1231,9 @@ export class ApiGateway {
         if (target.protocol === 'mcp') {
             return this.handleMcp(target, req, res);
         }
+        if (target.protocol === 'openai') {
+            return this.handleOpenai(target, req, res);
+        }
 
         const urlPath = (req.url ?? '/').split('?')[0];
         if (urlPath === `${API_BASE}/_describe`) {
@@ -1426,6 +1431,92 @@ export class ApiGateway {
         }
 
         return { held: false, result };
+    }
+
+    /**
+     * An api whose protocol is `openai` (methods/openai.ts, SUR-92): a contract at its REST path with
+     * no /api before it, called through `invoke` exactly as over REST -- token, organization, gate,
+     * hold, activity. Its answer is written as JSON, or, when the request asked for a stream, as
+     * OpenAI's chunks: the stream opens as soon as the input is read and is kept alive while the
+     * service answers (a local model can take minutes), so a client never waits on a silent socket.
+     * A failure is OpenAI's error body, or an error chunk once the stream is open.
+     */
+    private async handleOpenai(target: Target, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+        const route = this.findRoute(target, req, '');
+
+        if (route === undefined) {
+            res.statusCode = 404;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify(openaiError(404, `No ${(req.method ?? 'GET').toUpperCase()} ${(req.url ?? '/').split('?')[0]} on ${target.host}.`)));
+            return;
+        }
+
+        const trace: CallTrace = { startedAt: Date.now() };
+        let keepAlive: ReturnType<typeof setInterval> | undefined;
+        const openStream = (): void => {
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'text/event-stream');
+            res.setHeader('Cache-Control', 'no-cache');
+            res.setHeader('Connection', 'keep-alive');
+            res.flushHeaders();
+            keepAlive = setInterval(() => res.write(': waiting for the model\n\n'), 15_000);
+        };
+
+        try {
+            const invoked = await this.invoke(
+                target, route, req, trace,
+                async () => {
+                    const input = await this.parseInput(req, route.params, BODY_LIMIT_BYTES, route.contract.input);
+
+                    if (input['stream'] === true) openStream();
+
+                    return input;
+                },
+                (nodeID) => { if (!res.headersSent) res.setHeader('x-mesh-node', nodeID); },
+            );
+
+            if (invoked.held) {
+                const body = openaiError(409, `${route.row.contract} is held for a person's decision (hold ${JSON.stringify(invoked.hold)}).`);
+
+                if (res.headersSent) res.end(sseData(body));
+                else {
+                    res.statusCode = 409;
+                    res.setHeader('Content-Type', 'application/json');
+                    res.end(JSON.stringify(body));
+                }
+            } else {
+                const chunks = res.headersSent ? completionChunks(invoked.result) : undefined;
+
+                if (chunks !== undefined) res.end(chunks.join(''));
+                else if (res.headersSent) res.end(sseData(invoked.result));
+                else {
+                    res.statusCode = 200;
+                    res.setHeader('Content-Type', 'application/json');
+                    res.end(JSON.stringify(invoked.result));
+                }
+            }
+            this.recordActivity(target, route, req, trace, invoked.held ? 202 : 200);
+        } catch (err) {
+            const status = isMeshError(err) ? err.status : err instanceof Error && err.message.includes('Local tool not found') ? 503 : 500;
+            const message = err instanceof Error ? err.message : String(err);
+
+            this.recordActivity(target, route, req, trace, status, message);
+            if (status >= 500 && unloggedFault(err)) {
+                markLogged(err);
+                this.broker.logger.error(`[api] ${target.host}: ${route.row.contract} failed`, err);
+            }
+
+            const said = status >= 500 && status !== 503 && !isMeshError(err) ? `${route.row.contract} failed on the server.` : message;
+
+            if (res.headersSent) res.end(sseData(openaiError(status, said)));
+            else {
+                res.statusCode = status;
+                res.setHeader('Content-Type', 'application/json');
+                res.end(JSON.stringify(openaiError(status, said)));
+            }
+        } finally {
+            if (keepAlive !== undefined) clearInterval(keepAlive);
+        }
     }
 
     /**
