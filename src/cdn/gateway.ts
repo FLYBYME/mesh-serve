@@ -13,6 +13,7 @@ import { artifactAssetPath } from '../catalog/methods/artifacts.js';
 import type { Release } from '../catalog/contracts/release.contract.js';
 import type { GetAssetOutput } from '../catalog/contracts/artifact.contract.js';
 import { answerHealth } from '../api/health.js';
+import { FAVICON_PATHS, faviconAnswer, faviconHref } from './favicon.js';
 
 /** A "that file is not here" -- the only failure worth fetching the build for. */
 function isNotFound(err: unknown): boolean {
@@ -458,7 +459,7 @@ export class CdnGateway {
         const boot = inlineScript(bootLines.join('\n'));
 
         const lang = escapeHtml(site.lang || 'en');
-        const favicon = escapeHtml(site.favicon || '/favicon.ico');
+        const favicon = escapeHtml(faviconHref(site.favicon));
         const siteTitle = site.title || site.application;
         const siteName = escapeHtml(site.title ? (site.title.split(/ [—–-] /)[0]?.trim() || site.title) : site.application);
 
@@ -757,6 +758,27 @@ export class CdnGateway {
 
         if (assetPath) {
             return this.serveAssets(site, req, res);
+        }
+
+        // The site's icon (SUR-3): never its page, which is what /favicon.ico answered before.
+        if (FAVICON_PATHS.has(pathname)) {
+            const icon = faviconAnswer(site.favicon);
+
+            if (icon.kind === 'redirect') {
+                res.statusCode = 302;
+                res.setHeader('Location', icon.location);
+                res.setHeader('Cache-Control', 'public, max-age=86400');
+                res.end();
+                return;
+            }
+
+            res.setHeader('Content-Type', icon.contentType);
+            res.setHeader('Content-Length', Buffer.byteLength(icon.body));
+            res.setHeader('X-Content-Type-Options', 'nosniff');
+            res.setHeader('Cache-Control', 'public, max-age=86400');
+            res.statusCode = 200;
+            res.end(icon.body);
+            return;
         }
 
         if (pathname === '/robots.txt') {

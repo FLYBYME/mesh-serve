@@ -32,7 +32,7 @@ export const siteSchema = z.object({
   organization: z.string().optional().describe('Organization name for Schema.org Organization JSON-LD'),
   pages: z.array(sitePageSchema).optional().describe('Public pages of the site with their own head and sitemap entries'),
   lang: z.string().default('en').describe('The language attribute for the <html> element; defaults to "en"'),
-  favicon: z.string().optional().describe('Path or URL to the favicon; defaults to /favicon.ico when absent'),
+  favicon: z.string().optional().describe('Path (an asset of its release, /assets/...) or URL of the site\'s icon; /favicon.ico and /favicon.svg are sent there. Absent: SurfDNS\'s icon (cdn/favicon.ts)'),
   indexable: z.boolean().describe('False adds a noindex, nofollow meta tag'),
   maintenance: z.boolean().default(false).describe('True means the site is under maintenance; redirect all traffic to /.well-known/maintenance'),
 }).describe('A hostname, what it composes, and how the page it serves looks');
