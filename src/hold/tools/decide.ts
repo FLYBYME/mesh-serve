@@ -41,7 +41,10 @@ export async function decide(
             return { holdId: input.holdId, status: 'rejected' };
         }
 
-        const replayMeta = { user: { id: row.requestedBy.userId, tenant_id: row.tenantId } };
+        // Both scopes: tenant_id for collections scoped by tenantId, organizationId for those scoped by it
+        // (identity.membership). With tenant_id alone, a replayed board call failed the moment it asked
+        // identity.people who the organization's people are (SUR-157, 11-16).
+        const replayMeta = { user: { id: row.requestedBy.userId, tenant_id: row.tenantId, organizationId: row.tenantId } };
 
         try {
             const result = await ctx.callNamed(row.call, row.input, { meta: replayMeta });

@@ -64,6 +64,26 @@ describe('hold decide: concurrency safety', () => {
         expect(row.status).toBe('released');
     });
 
+    it('replays a released call as whoever asked, in their organization by both scopes', async () => {
+        const { ctx, calls } = createMockContext({
+            handlers: {
+                'serve.hold.resolve': async () => ({
+                    id: 'hold-1', status: 'held', call: 'test.replay', input: { item: 'LAB-14' },
+                    tenantId: 'tenant-1', requestedBy: { userId: 'agent-user-1' },
+                }),
+                'serve.hold.update': async (params: { id: string }) => params,
+                'test.replay': async () => ({ ok: true }),
+            },
+        });
+
+        await decide({ holdId: 'hold-1', approved: true }, ctx);
+
+        const replay = calls.find((c) => c.action === 'test.replay');
+
+        expect(replay?.params).toEqual({ item: 'LAB-14' });
+        expect(replay?.options?.meta).toEqual({ user: { id: 'agent-user-1', tenant_id: 'tenant-1', organizationId: 'tenant-1' } });
+    });
+
     it('a rejected decide does not block a later decide call on a different hold', async () => {
         const holds: Record<string, { status: string }> = {
             'hold-a': { status: 'held' },
