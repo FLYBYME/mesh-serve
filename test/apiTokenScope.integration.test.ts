@@ -36,9 +36,9 @@ const ORIGIN = `http://api.localhost:${API_PORT}`;
 
 declare global {
     interface IServiceToolRegistry {
-        'scopetest.member': { params: Record<string, never>; returns: { tenant: string } };
-        'scopetest.admin': { params: Record<string, never>; returns: { tenant: string } };
-        'scopetest.operator': { params: Record<string, never>; returns: { tenant: string } };
+        'scopetest.member': { params: { limit?: number }; returns: { tenant: string } };
+        'scopetest.admin': { params: { limit?: number }; returns: { tenant: string } };
+        'scopetest.operator': { params: { limit?: number }; returns: { tenant: string } };
     }
 }
 
@@ -46,7 +46,8 @@ declare global {
 function gated(action: 'member' | 'admin' | 'operator') {
     return defineContract({
         domain: 'scopetest', action, description: `test: a ${action}'s call`,
-        inputSchema: z.object({}), outputSchema: z.object({ tenant: z.string() }),
+        // It takes a limit, as a find does: a key a call does not take is refused (SUR-180).
+        inputSchema: z.object({ limit: z.coerce.number().int().optional() }), outputSchema: z.object({ tenant: z.string() }),
         rest: { method: 'GET', path: `/scopetest/${action}` }, filePath: 'test/apiTokenScope.integration.test.ts',
         concurrency: 'on-demand', permissions: [action], visibility: 'public', print: defaultPrint,
     });
@@ -155,6 +156,14 @@ describe('an api token is held to its organization and roles', () => {
         expect(res.status).toBe(400);
         const ok = await fetch(`${ORIGIN}/api/scopetest/member?limit=${API_LIMIT}`, { headers: { authorization: `Bearer ${tokens['whole'] ?? ''}` } });
         expect(ok.status).toBe(200);
+    });
+
+    it('refuses a key the call does not take, naming the one meant and every one taken (SUR-180)', async () => {
+        const res = await fetch(`${ORIGIN}/api/scopetest/member?limits=5`, { headers: { authorization: `Bearer ${tokens['whole'] ?? ''}` } });
+        const body: unknown = await res.json();
+
+        expect(res.status).toBe(400);
+        expect(JSON.stringify(body)).toContain('No `limits` (did you mean `limit`?) on scopetest.member. It takes: limit.');
     });
 
     it('a token that names roles passes only their gates, never its account\'s higher ones', async () => {

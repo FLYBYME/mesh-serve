@@ -14,6 +14,7 @@ import './contracts/activity.contract.js';
 import { type Expose, type ExposeRow } from './contracts/expose.contract.js';
 import { buildDescriptor, streamableFrom, API_BASE } from './methods/descriptor.js';
 import { firstOperator } from './methods/queryRule.js';
+import { unknownKeyProblem } from './methods/unknownKey.js';
 import { EventHub, openStream, type Omitted, type Subscriber } from './methods/events.js';
 import { matchPath, specificity } from './methods/route.js';
 import type { Api } from './contracts/api.contract.js';
@@ -1012,11 +1013,18 @@ export class ApiGateway {
         }
     }
 
-    private async parseInput(req: http.IncomingMessage, params: Record<string, string>, bodyLimit: number, inputSchema: Record<string, unknown>): Promise<Record<string, unknown>> {
+    private async parseInput(req: http.IncomingMessage, call: string, params: Record<string, string>, bodyLimit: number, inputSchema: Record<string, unknown>): Promise<Record<string, unknown>> {
         const method = (req.method ?? 'GET').toUpperCase();
         const read = await this.readInput(req, params, bodyLimit);
         // A query string carries only strings: typed by the contract's own input schema.
         const input = method === 'GET' || method === 'DELETE' ? typedQueryValues(read, inputSchema) : read;
+        // A key the call does not take is refused, not dropped (SUR-180): see methods/unknownKey.ts.
+        const unknownKey = unknownKeyProblem(call, input, inputSchema, Object.keys(params));
+
+        if (unknownKey !== undefined) {
+            throw new MeshError({ message: unknownKey, code: 'BAD_REQUEST', status: 400 });
+        }
+
         // Equality only from the outside -- see methods/queryRule.ts.
         const operator = firstOperator(input['query']);
         if (operator !== undefined) {
@@ -1286,7 +1294,7 @@ export class ApiGateway {
     ): Promise<void> {
         const invoked = await this.invoke(
             target, route, req, trace,
-            () => this.parseInput(req, route.params, BODY_LIMIT_BYTES, route.contract.input),
+            () => this.parseInput(req, route.row.contract, route.params, BODY_LIMIT_BYTES, route.contract.input),
             // Which node answered: two versions of identity answered differently and nothing said which (2026-10-06).
             (nodeID) => { if (!res.headersSent) res.setHeader('x-mesh-node', nodeID); },
         );
@@ -1478,7 +1486,7 @@ export class ApiGateway {
             const invoked = await this.invoke(
                 target, route, req, trace,
                 async () => {
-                    const input = await this.parseInput(req, route.params, BODY_LIMIT_BYTES, route.contract.input);
+                    const input = await this.parseInput(req, route.row.contract, route.params, BODY_LIMIT_BYTES, route.contract.input);
 
                     if (input['stream'] === true) openStream();
 
