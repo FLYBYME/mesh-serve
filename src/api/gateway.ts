@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import { gzipSync } from 'node:zlib';
 
@@ -1200,7 +1201,18 @@ export class ApiGateway {
             },
         });
         this.streams.add(stream);
-        res.on('close', () => this.streams.delete(stream));
+
+        // Who has a live connection, for services to read "online" from (boards SUR-178): said once when it opens
+        // and once when it ends, whichever way it ends. Only a signed-in caller is anyone.
+        const said = caller === undefined ? undefined : { tenantId: scope, userId: caller.userId, host: target.host, stream: randomUUID() };
+
+        if (said !== undefined) this.broker.emit('serve.stream.opened', said);
+
+        res.on('close', () => {
+            this.streams.delete(stream);
+
+            if (said !== undefined) this.broker.emit('serve.stream.closed', said);
+        });
     }
 
 

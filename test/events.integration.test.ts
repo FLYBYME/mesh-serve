@@ -310,6 +310,41 @@ describe('/api/events', () => {
         stream.close();
     });
 
+    it('says when a signed-in caller\'s stream opens and when it ends, once each, for "online" (boards SUR-178)', async () => {
+        const said: { event: string; payload: { tenantId: string; userId: string; host: string; stream: string } }[] = [];
+        const offs = [
+            broker.on('serve.stream.opened', (payload) => { said.push({ event: 'opened', payload }); }),
+            broker.on('serve.stream.closed', (payload) => { said.push({ event: 'closed', payload }); }),
+        ];
+
+        // Streams of earlier tests may still be ending: this one is followed by its own id.
+        const stream = await subscribe('', memberToken);
+        await stream.waitFor(': open');
+        await vi.waitFor(() => expect(said.filter((s) => s.event === 'opened')).toHaveLength(1));
+
+        const opened = said.find((s) => s.event === 'opened')?.payload;
+        const mine = (): string[] => said.filter((s) => s.payload.stream === opened?.stream).map((s) => s.event);
+        expect(opened).toMatchObject({ tenantId: orgId, host: 'api.localhost' });
+        expect(opened?.userId).not.toBe('');
+        expect(opened?.stream).toMatch(/^[0-9a-f-]{36}$/);
+        expect(mine()).toEqual(['opened']);
+
+        stream.close();
+        await vi.waitFor(() => expect(mine()).toEqual(['opened', 'closed']));
+        expect(said.find((s) => s.event === 'closed' && s.payload.stream === opened?.stream)?.payload).toEqual(opened);
+
+        // Nobody signed in is nobody: an anonymous stream says nothing.
+        const before = said.filter((s) => s.event === 'opened').length;
+        const anonymous = await subscribe('?events=eventstest.started');
+        await anonymous.waitFor(': open');
+        await settle();
+        anonymous.close();
+        await settle();
+        expect(said.filter((s) => s.event === 'opened')).toHaveLength(before);
+
+        for (const off of offs) off();
+    });
+
     it('refuses outright a subscription that could never deliver anything', async () => {
         const member = await subscribe('?events=serve.part.failed', memberToken);
         expect(member.status).toBe(403);

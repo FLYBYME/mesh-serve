@@ -1,6 +1,31 @@
-import { defineContract, defineCrud, z } from '@flybyme/mesh';
+import { defineContract, defineCrud, defineEvent, z } from '@flybyme/mesh';
 
 import { apiSchema } from '../schema/api.js';
+
+/** A signed-in person's (or agent's) live connection to an api: who, where, and which one (boards SUR-178). */
+const streamFields = {
+    tenantId: z.string().describe('The organization it streams'),
+    userId: z.string().describe('Whose it is'),
+    host: z.string().describe('The api it is on, such as api.boards.surfdns.net'),
+    stream: z.string().describe('This connection, so one person\'s several pages count apart'),
+};
+
+/**
+ * A person opened a live connection to an api (its `/api/events`): what "online" is read from, with no page
+ * asking on a clock (boards SUR-178). Only for a signed-in caller. Services handle it; it is no browser's.
+ */
+export const streamOpenedEvent = defineEvent(
+    'serve.stream.opened',
+    z.object(streamFields).describe('A signed-in caller opened a live connection to an api'),
+    { scopedBy: 'tenantId', permissions: ['operator'] },
+);
+
+/** That connection ended: the page closed, the network went, the credential ended, or the api stopped. */
+export const streamClosedEvent = defineEvent(
+    'serve.stream.closed',
+    z.object(streamFields).describe('A signed-in caller\'s live connection to an api ended'),
+    { scopedBy: 'tenantId', permissions: ['operator'] },
+);
 
 export const apiCrud = defineCrud('serve.api', apiSchema, {
     pluralPath: 'apis',
