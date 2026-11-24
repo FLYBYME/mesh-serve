@@ -258,6 +258,15 @@ const ESM_REQUIRE_BANNER = [
     'const __dirname = __meshDirname(__filename);',
 ].join('\n');
 
+/**
+ * The other way round: a service is bundled as CommonJS (buildService), where esbuild leaves `import.meta` an empty
+ * object, so an ES module dependency that finds itself by `import.meta.url` gets undefined. web-tree-sitter does it
+ * the moment it starts (`createRequire(import.meta.url)`), and surfdns-search's part failed every start with "The
+ * argument 'filename' must be ... Received undefined" (11-24). The bundle's own file URL, from the real `__filename`
+ * a part's require() gives it (loadModule.ts), is what `import.meta.url` would have been.
+ */
+export const CJS_IMPORT_META_BANNER = "var __meshImportMetaUrl = require('node:url').pathToFileURL(__filename).href;";
+
 /** Exported for tests only -- every real build goes through buildPart/buildService/buildKernel. */
 export async function runEsbuild(
     entryPointFiles: string[], outDir: string, external: string[], platform: 'browser' | 'node' = 'browser',
@@ -270,9 +279,11 @@ export async function runEsbuild(
     }
 
     const nodeEsm = platform === 'node' && format === 'esm';
+    const nodeCjs = platform === 'node' && format === 'cjs';
 
     await esbuild.build({
         ...(nodeEsm ? { banner: { js: ESM_REQUIRE_BANNER } } : {}),
+        ...(nodeCjs ? { banner: { js: CJS_IMPORT_META_BANNER }, define: { 'import.meta.url': '__meshImportMetaUrl' } } : {}),
         ...(platform === 'node' ? { plugins: [nativeAddonsExternal] } : {}),
         entryPoints: entryPointFiles,
         bundle: true,

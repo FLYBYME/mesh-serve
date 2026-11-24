@@ -91,3 +91,36 @@ describe('a service bundle built by runEsbuild', () => {
         expect(mod.usingNative()).toBe(false);
     });
 });
+
+/**
+ * A service as it is really built, CommonJS (buildService), with an ES module dependency that finds itself by
+ * `import.meta.url` -- web-tree-sitter does at start, and surfdns-search's part failed every start on it (11-24).
+ */
+describe('a CommonJS service bundle', () => {
+    let cjsOut: string;
+
+    beforeAll(async () => {
+        cjsOut = await fs.mkdtemp(path.join(os.tmpdir(), 'mesh-service-bundle-cjs-'));
+        await write(path.join(fixture, 'node_modules/esm-uses-meta/package.json'), JSON.stringify({ name: 'esm-uses-meta', type: 'module', exports: { '.': { import: './index.js' } } }));
+        await write(path.join(fixture, 'node_modules/esm-uses-meta/index.js'),
+            "import { createRequire } from 'node:module';\nconst require = createRequire(import.meta.url);\nexport const where = () => import.meta.url;\nexport const sep = () => require('node:path').sep;\n");
+        await write(path.join(fixture, 'src/meta.ts'), "import { sep, where } from 'esm-uses-meta';\nexport const url = (): string => where();\nexport const pathSep = (): string => sep();\n");
+        await runEsbuild([path.join(fixture, 'src/meta.ts')], cjsOut, ['@flybyme/mesh'], 'node', 'cjs');
+    });
+
+    afterAll(async () => {
+        await fs.rm(cjsOut, { recursive: true, force: true });
+    });
+
+    it("gives an ES module dependency an import.meta.url: the bundle's own file", async () => {
+        const { createRequire } = await import('node:module');
+        const { pathToFileURL } = await import('node:url');
+        const file = path.join(cjsOut, 'meta.cjs');
+        const mod: unknown = createRequire(file)(file);
+
+        if (typeof mod !== 'object' || mod === null || !('url' in mod) || typeof mod.url !== 'function' || !('pathSep' in mod) || typeof mod.pathSep !== 'function') throw new Error('no url export');
+
+        expect(mod.url()).toBe(pathToFileURL(file).href);
+        expect(mod.pathSep()).toBe(path.sep);
+    });
+});
