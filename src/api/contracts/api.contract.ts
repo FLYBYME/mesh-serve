@@ -98,12 +98,22 @@ export const describedCallSchema = z.object({
     stream: z.boolean().optional(),
 });
 
+/** An event the api streams: its name, who may hear it, and its payload's JSON Schema when known. */
+export const describedEventSchema = z.object({
+    name: z.string(),
+    gate: z.object({ kind: z.literal('role'), role: z.string() }).optional(),
+    payload: z.record(z.string(), z.unknown()).optional(),
+});
+
 export const exposureDescriptorSchema = z.object({
     host: z.string(),
     base: z.string(),
     exposure: z.string(),
     shapeHash: z.string(),
     calls: z.array(describedCallSchema),
+    // As /api/_describe gives them (SUR-473): left out here, an add-on's act read them again over HTTPS, the whole
+    // description a second time, to know which events it may hear.
+    events: z.array(describedEventSchema).default([]),
 });
 
 export const describeInputSchema = z.object({

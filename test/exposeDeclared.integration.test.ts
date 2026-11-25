@@ -202,6 +202,19 @@ describe('the platform api exposes what a contract gates, without a row', () => 
         expect(described.calls.find((call) => call.key === 'serve.node.find')?.gate).toBe('operator');
     });
 
+    it('serve.api.describe lists the events /api/_describe does, so an add-on need not read them over HTTP (SUR-473)', async () => {
+        const served: unknown = await (await fetch(`${PLATFORM}/api/_describe`)).json();
+        const events = (value: unknown): string[] => {
+            const list: unknown = typeof value === 'object' && value !== null ? Reflect.get(value, 'events') : undefined;
+
+            return Array.isArray(list) ? list.map((event: unknown) => String(typeof event === 'object' && event !== null ? Reflect.get(event, 'name') : '')).sort() : [];
+        };
+        const described = await broker.call('serve.api.describe', { host: 'api.localhost' });
+
+        expect(events(served).length).toBeGreaterThan(0);
+        expect(described.events.map((event) => event.name).sort()).toEqual(events(served));
+    });
+
     it('exposes nothing this way on an api that does not say exposeDeclared', async () => {
         expect(await stream(CUSTOMER, 'serve.part.updated', 'operator')).toBe(404);
         expect(await get(CUSTOMER, '/api/nodes', 'operator')).toBe(404);

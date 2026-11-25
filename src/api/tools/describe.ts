@@ -30,5 +30,5 @@ export async function describe(
     // As the gateway serves it: an exposeDeclared api's declared rows too (methods/declaredRows.ts).
     const served = api.exposeDeclared === true ? [...rows, ...declaredRowsNow(ctx.broker, api.id, rows, api.exposeRoles)] : rows;
     const descriptor = buildDescriptor(api.apiHost, served, (key) => ctx.broker.contractDeclaration(key));
-    return { ...descriptor, calls: descriptor.calls.map((c) => ({ ...c })) };
+    return { ...descriptor, calls: descriptor.calls.map((c) => ({ ...c })), events: descriptor.events.map((e) => ({ ...e })) };
 }
