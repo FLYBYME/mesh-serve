@@ -64,6 +64,44 @@ export const peopleContract = defineContract({
 export type PeopleInput = z.infer<typeof peopleContract.inputSchema>;
 export type PeopleOutput = z.infer<typeof peopleContract.outputSchema>;
 
+export const resolveMemberInputSchema = z.object({
+    userIds: z.array(z.string().min(1)).min(1).max(100).describe('The accounts to say, by user id: a message\'s mentions, a record\'s author'),
+}).describe('Who these accounts are, in your organization');
+
+export const resolveMemberOutputSchema = z.object({
+    members: z.array(z.object({
+        userId: z.string(),
+        name: z.string().describe('Their display name'),
+        kind: z.enum(['person', 'agent']).describe('An agent account (identity.agent.ensure, or hired on a board), or a person'),
+        role: z.string().describe('Their role in this organization: owner, admin, member, agent'),
+        joinedAt: z.coerce.date(),
+        email: z.string().optional().describe('A person\'s; an agent has none worth saying'),
+    })).describe('Each one asked for that is a member here, in the order asked'),
+    missing: z.array(z.string()).describe('The ids asked for that are no member of this organization: nothing more is said of them'),
+});
+
+/**
+ * Who some accounts are (12-10, the owner: "identity.membership.resolveMember should be a contract"): a member asks of
+ * the ids a record carries (a message's mentions, its author) and is told each one's name, whether it is an agent, and
+ * its role, for those in their own organization only. A membership alone carries only a user id; the user collection
+ * is every account on the platform and is never read by members.
+ */
+export const resolveMemberContract = defineContract({
+    domain: 'identity.membership',
+    action: 'resolve_member',
+    description: 'Who these accounts are in your organization, by user id: each one\'s name, whether it is an agent or a person, its role, and a person\'s email. Ids that are no member here are listed as missing.',
+    inputSchema: resolveMemberInputSchema,
+    outputSchema: resolveMemberOutputSchema,
+    rest: { method: 'POST', path: '/identity/memberships/resolve' },
+    dependencies: ['identity.user', 'identity.membership'],
+    visibility: 'public',
+    filePath: 'src/identity/tools/resolveMember.ts', concurrency: 'on-demand', permissions: ['member'],
+    print: (o) => [...o.members.map((m) => `${m.name}  ${m.kind}  ${m.role}`), ...o.missing.map((id) => `${id}  not a member`)].join('\n'),
+});
+
+export type ResolveMemberInput = z.infer<typeof resolveMemberContract.inputSchema>;
+export type ResolveMemberOutput = z.infer<typeof resolveMemberContract.outputSchema>;
+
 export const permitsInputSchema = z.object({
     userId: z.string().min(1).describe('The account making the call'),
     contract: z.string().min(1).describe('The contract key being called, e.g. serve.expose.create'),
