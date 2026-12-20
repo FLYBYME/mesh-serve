@@ -13,6 +13,17 @@ import type { IServiceBroker } from '@flybyme/mesh';
  * operators included -- the version before that one read a disagreement as "send to everybody" and
  * put one organization's data on every connected browser.
  *
+ * **An organization's events go only to streams for that organization**, operators included
+ * (owner, 2026-12-20). An operator's stream used to get every organization's: a console viewing
+ * Peera showed another organization's builds arriving live, and a test stream got a customer's
+ * wiki page, its whole text, from an organization the operator was no member of. A call never let
+ * an operator read across organizations; now the stream doesn't either.
+ *
+ * The one exception is the platform's own business: an event only an operator may receive at all
+ * (its gate names `operator` -- a customer's part failing, a server's status) still reaches an
+ * operator from every organization, or the operator pages would not see a customer's app crash.
+ * Nothing a member can receive is such an event, so no organization's own data crosses.
+ *
  * The wire format is what mesh-web's `net/eventsource.ts` reads: `event: <name>` + one JSON `data:`
  * line per event, `:` comments as keep-alives, and a refusal as a non-2xx with the reason as text.
  */
@@ -21,8 +32,11 @@ import type { IServiceBroker } from '@flybyme/mesh';
 export interface Subscriber {
     /** The organization this subscription is for -- the api's own tenant. */
     readonly scope: string;
-    /** Sees every organization's events -- but still never an unscopable one. */
-    readonly operator: boolean;
+    /**
+     * Only for an operator: the operator-only events it gets from every organization (those whose
+     * gate names `operator`). Every other event is its scope's alone.
+     */
+    readonly everyOrganization?: ReadonlySet<string>;
     /** A part session's own fields (optional, only for a session). */
     readonly fields?: Record<string, string>;
 }
@@ -37,7 +51,9 @@ export function decideDelivery(name: string, payload: unknown, subscriber: Subsc
         return { deliver: false, reason: 'unscopable' };
     }
 
-    const inScope = 'global' in occurrence || subscriber.operator || occurrence.scope === subscriber.scope;
+    const inScope = 'global' in occurrence
+        || occurrence.scope === subscriber.scope
+        || (subscriber.everyOrganization?.has(name) ?? false);
     if (inScope === false) {
         return { deliver: false, reason: 'out-of-scope' };
     }
@@ -146,8 +162,8 @@ export function openStream(options: StreamOptions): { close(reason?: string): vo
                 close('the credential is no longer valid');
                 return;
             }
-            // Not only whether they are still someone, but who: an operator role can be revoked
-            // under a live stream, and delivery follows the current answer.
+            // Not only whether they are still someone, but who: a membership or an operator role can
+            // end under a live stream, and delivery follows the current answer.
             subscriber = current;
         }).catch(() => {
             // A failed recheck is the identity service being unwell, not a revocation. Closing every

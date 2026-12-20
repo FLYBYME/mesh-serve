@@ -281,7 +281,8 @@ describe('/api/events', () => {
         expect(descriptor.calls.map((call) => call.key)).not.toContain('serve.part.failed');
     });
 
-    it('streams to an operator every tenant\'s events', async () => {
+    // An operator-only event is the platform's own business: an operator gets it from every organization.
+    it('streams to an operator every tenant\'s operator-only events', async () => {
         const stream = await subscribe('?events=serve.part.failed', operatorToken);
         expect(stream.status).toBe(200);
         await stream.waitFor(': open');
@@ -292,6 +293,22 @@ describe('/api/events', () => {
         const text = await stream.waitFor('"key":"theirs"');
         expect(text).toContain('event: serve.part.failed');
         expect(text).toContain('"key":"mine"');
+        stream.close();
+    });
+
+    // 2026-12-20: an operator's console viewing one organization got another's wiki page, its whole
+    // text. An event a member can receive is its organization's alone, operators included.
+    it('streams to an operator only its own organization\'s member events', async () => {
+        const stream = await subscribe('?events=eventstest.started', operatorToken);
+        expect(stream.status).toBe(200);
+        await stream.waitFor(': open');
+
+        broker.emit('eventstest.started', lifecycle('another-org', 'not-the-operators'));
+        broker.emit('eventstest.started', lifecycle(orgId, 'the-operators'));
+
+        await stream.waitFor('"key":"the-operators"');
+        await settle();
+        expect(stream.received()).not.toContain('not-the-operators');
         stream.close();
     });
 

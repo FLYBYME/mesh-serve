@@ -1113,6 +1113,10 @@ export class ApiGateway {
             return undefined;
         };
 
+        // The events only an operator may receive at all: the platform's own business, which an
+        // operator's stream still gets from every organization (events.ts). Nothing else crosses.
+        const operatorOnly = new Set<string>();
+
         for (const name of wanted ?? []) {
             if (!rows.some((row) => row.contract === name)) omitted.push({ name, reason: 'not streamed on this api' });
         }
@@ -1126,6 +1130,7 @@ export class ApiGateway {
             // The definition's own gate and the row's, both -- as a call's contract floor and row.
             // An operator passes every gate, as on a call (checkGate).
             const required = [...new Set([...(eventPermissions(name) ?? []), ...(row.role !== undefined ? [row.role] : [])])];
+            if (required.includes('operator')) operatorOnly.add(name);
 
             if (required.length > 0) {
                 if (caller === undefined) {
@@ -1168,11 +1173,13 @@ export class ApiGateway {
         const subscriberFor = async (who: Caller | undefined): Promise<Subscriber> => {
             const scope = await scopeOf(who);
 
+            // An operator's stream is its organization's, like anyone's, but for the operator-only
+            // events, which it gets from every organization (events.ts).
             const operator = who !== undefined && who.session === undefined && await this.holdsRole(who.userId, 'operator', target.tenantId);
 
             return {
                 scope,
-                operator,
+                ...(operator && operatorOnly.size > 0 ? { everyOrganization: operatorOnly } : {}),
                 ...(who?.session !== undefined ? { fields: who.session.fields } : {}),
             };
         };
@@ -1186,7 +1193,8 @@ export class ApiGateway {
             // role or ticket still ends the stream's privileges on the next beat.
             subscriber: await subscriberFor(caller),
             // A signed-in subscription ends when its credential does; an anonymous one has nothing
-            // to lose. Roles are re-read, so a revoked operator stops seeing other tenants' events.
+            // to lose. The scope and the operator role are re-read, so a member removed from the
+            // organization, or a revoked operator, stops on the next beat.
             recheck: async () => {
                 const current = await this.resolveCaller(req);
                 if (caller !== undefined && current === undefined) {

@@ -27,14 +27,14 @@ describe('an event stream whose reader stops reading', () => {
                 res,
                 events: ['limittest.changed'],
                 omitted: [],
-                subscriber: { scope: 'platform', operator: true },
+                subscriber: { scope: 'org-a' },
                 hub: {
                     subscribe: (_name, fn) => {
                         handlers.push(fn);
                         return () => { unsubscribed++; };
                     },
                 },
-                recheck: async () => ({ scope: 'platform', operator: true }),
+                recheck: async () => ({ scope: 'org-a' }),
                 maxUnsentBytes: 256 * 1024,
             });
         });
@@ -58,7 +58,7 @@ describe('an event stream whose reader stops reading', () => {
         });
 
         // Far more than the kernel's socket buffers and the limit together: a 4 KB event, 20 000 times.
-        // An event of one organization's (one with none is never delivered, even to an operator).
+        // An event of the stream's own organization (one with none is never delivered).
         const payload = { tenantId: 'org-a', item: 'x'.repeat(4096) };
         for (let i = 0; i < 20_000 && !closedOnServer; i++) {
             for (const fn of handlers) fn(payload);

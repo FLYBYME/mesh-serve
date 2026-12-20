@@ -29,7 +29,6 @@ declare module '@flybyme/mesh' {
 describe('decideDelivery: session subscriber delivery rules', () => {
     const subscriberA: Subscriber = {
         scope: 'org-a',
-        operator: false,
         fields: { box: 'a' },
     };
 
@@ -82,7 +81,6 @@ describe('decideDelivery: session subscriber delivery rules', () => {
     it('requires every one of multiple session fields to match', () => {
         const multiSubscriber: Subscriber = {
             scope: 'org-a',
-            operator: false,
             fields: { box: 'a', folder: 'inbox' },
         };
 
@@ -128,15 +126,14 @@ describe('decideDelivery: session subscriber delivery rules', () => {
     });
 });
 
-describe('decideDelivery: unchanged rules for accounts and operators', () => {
+describe('decideDelivery: the same rules for accounts and operators', () => {
     const memberSubscriber: Subscriber = {
         scope: 'org-a',
-        operator: false,
     };
 
+    // An operator's stream on an operator page: Platform's. Nothing marks it as an operator's.
     const operatorSubscriber: Subscriber = {
         scope: 'platform',
-        operator: true,
     };
 
     it('delivers an in-scope event to an account regardless of extra fields', () => {
@@ -173,14 +170,24 @@ describe('decideDelivery: unchanged rules for accounts and operators', () => {
         expect(result).toEqual({ deliver: false, reason: 'unscopable' });
     });
 
-    it('delivers an event from any organization to an operator', () => {
-        const orgA = { tenantId: 'org-a', box: 'a' };
+    // 2026-12-20: an operator's stream got every organization's events, a customer's wiki page text
+    // included. It gets its own organization's now, and no other.
+    it('delivers only its own organization\'s events to an operator', () => {
+        const own = { tenantId: 'platform', box: 'p' };
 
-        expect(decideDelivery('unittest.scoped', orgA, operatorSubscriber)).toEqual({ deliver: true });
+        expect(decideDelivery('unittest.scoped', own, operatorSubscriber)).toEqual({ deliver: true });
 
-        const orgB = { tenantId: 'org-b', box: 'b' };
+        const customer = { tenantId: 'org-a', box: 'a' };
 
-        expect(decideDelivery('unittest.scoped', orgB, operatorSubscriber)).toEqual({ deliver: true });
+        expect(decideDelivery('unittest.scoped', customer, operatorSubscriber)).toEqual({ deliver: false, reason: 'out-of-scope' });
+    });
+
+    it('delivers an operator-only event to an operator from every organization, and only that one', () => {
+        const operatorPage: Subscriber = { scope: 'platform', everyOrganization: new Set(['unittest.scoped']) };
+        const customer = { tenantId: 'org-a', box: 'a' };
+
+        expect(decideDelivery('unittest.scoped', customer, operatorPage)).toEqual({ deliver: true });
+        expect(decideDelivery('unittest.unscoped', customer, operatorPage)).toEqual({ deliver: false, reason: 'unscopable' });
     });
 
     it('delivers a global event to an operator', () => {
@@ -209,7 +216,7 @@ describe('openStream heartbeat recheck for a session', () => {
                 res,
                 events: ['unittest.scoped'],
                 omitted: [],
-                subscriber: { scope: 'org-a', operator: false, fields: { box: 'a' } },
+                subscriber: { scope: 'org-a', fields: { box: 'a' } },
                 hub: { subscribe: () => () => {} },
                 heartbeatMs: 20,
                 recheck: async () => {
@@ -217,7 +224,7 @@ describe('openStream heartbeat recheck for a session', () => {
                         return undefined;
                     }
 
-                    return { scope: 'org-a', operator: false, fields: { box: 'a' } };
+                    return { scope: 'org-a', fields: { box: 'a' } };
                 },
             });
         });
