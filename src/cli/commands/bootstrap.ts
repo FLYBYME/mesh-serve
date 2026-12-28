@@ -230,6 +230,13 @@ export class BootstrapCommand extends BaseCommand {
             // domain identity".
             await this.loadCoreParts(broker);
 
+            // Loaded is not yet announced: the node tells this peer what it now runs a beat later, and a call
+            // made before then finds no node for the domain (12-28: unattended, the very next call failed every
+            // time). One tool of each part called below, waited for.
+            for (const tool of ['identity.role.ensureBuiltins', 'identity.user.create', 'serve.api.create', 'serve.expose.create']) {
+                await broker.registry.waitForTool(tool, 60000);
+            }
+
             // The builtin roles, seeded once, deliberately -- not by every node that happens to
             // load the identity part. It writes shared cluster state, and loading is per node, so
             // five nodes booting would mean five racing seed loops. Idempotent regardless, and
