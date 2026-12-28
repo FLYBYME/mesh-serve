@@ -213,6 +213,25 @@ describe('agent accounts', () => {
         await expect(broker.call('identity.agent.save', { name: 'leader' }, { meta: { user: { id: 'a', tenant_id: otherOrgId, organizationId: otherOrgId } } })).rejects.toThrow(/not .*agent account/);
     });
 
+    it('an admin removes its own agent, with its memberships and tokens; never another organization\'s (12-28)', async () => {
+        const asAdmin = { meta: { user: { id: 'admin-of-father-tom', tenant_id: orgId, organizationId: orgId } } };
+        const asOther = { meta: { user: { id: 'admin-of-other', tenant_id: otherOrgId, organizationId: otherOrgId } } };
+
+        await broker.call('identity.agent.save', { name: 'leaver', displayName: 'Leaver' }, asAdmin);
+        await broker.call('identity.agent.issue', { name: 'leaver', tokenName: 'work' }, asAdmin);
+
+        // Another organization's admin names it: not theirs, so nothing is found and nothing goes.
+        expect((await broker.call('identity.agent.remove', { name: 'leaver' }, asOther)).removed).toBe(false);
+
+        const done = await broker.call('identity.agent.remove', { name: 'leaver' }, asAdmin);
+
+        expect(done).toMatchObject({ removed: true, email: agentEmail(orgId, 'leaver'), memberships: 1, apiTokens: 1 });
+        expect((await broker.call('identity.agent.find', {}, asAdmin)).map((a) => a.name)).not.toContain('leaver');
+
+        // Asked again: already gone.
+        expect((await broker.call('identity.agent.remove', { name: 'leaver' }, asAdmin)).removed).toBe(false);
+    });
+
     it('is internal: no api can expose it', () => {
         expect(agentTokenContract.visibility).toBe('internal');
         expect(agentRevokeContract.visibility).toBe('internal');

@@ -190,6 +190,41 @@ export const agentFindContract = defineContract({
     print: (o) => o.map((a) => `${a.name} (${a.role})`).join('\n'),
 });
 
+/**
+ * identity.agent.remove -- one of the caller's organization's agent accounts deleted, with everything
+ * that lets it act: its memberships, sign-ins, tokens and links (as identity.user.remove does). An
+ * admin's own agents only: a team deleted takes its agents with it (owner, 12-28: "the delete needs
+ * to clean up the agents on both infer and accounts").
+ */
+export const agentRemoveInputSchema = z.object({
+    name: AGENT_NAME.describe('Which of your organization\'s agents'),
+}).strict();
+
+export const agentRemoveOutputSchema = z.object({
+    removed: z.boolean().describe('false: there was no such agent (already gone)'),
+    name: z.string(),
+    email: z.string().optional(),
+    memberships: z.number().int().default(0),
+    apiTokens: z.number().int().default(0),
+});
+
+export const agentRemoveContract = defineContract({
+    domain: 'identity.agent',
+    action: 'remove',
+    description: 'Delete one of your organization\'s agent accounts, with its memberships, sign-ins and tokens. Nothing it made is touched; it can no longer act.',
+    inputSchema: agentRemoveInputSchema,
+    outputSchema: agentRemoveOutputSchema,
+    rest: { method: 'POST', path: '/identity/agents/remove' },
+    dependencies: ['identity.user', 'identity.membership', 'identity.apiToken', 'identity.ticket', 'identity.userToken'],
+    visibility: 'public',
+    destructive: true,
+    filePath: 'src/identity/tools/agentRemove.ts', concurrency: 'on-demand', permissions: ['admin'],
+    print: (o) => (o.removed ? `${o.email ?? o.name} removed` : `${o.name}: no such agent`),
+});
+
+export type AgentRemoveInput = z.infer<typeof agentRemoveInputSchema>;
+export type AgentRemoveOutput = z.infer<typeof agentRemoveOutputSchema>;
+
 export type AgentFindOutput = z.infer<typeof agentFindOutputSchema>;
 export type AgentSaveInput = z.infer<typeof agentSaveInputSchema>;
 export type AgentSaveOutput = z.infer<typeof agentSaveOutputSchema>;
