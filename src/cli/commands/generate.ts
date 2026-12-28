@@ -14,6 +14,7 @@ const generateInputSchema = z.object({
     host: z.string().optional().describe('Or the api by hostname, e.g. api.surfdns.net -- then no session is needed at all'),
     out: z.string().default('./generated/api.ts').describe('Where to write the generated client'),
     only: z.string().optional().describe('Comma-separated patterns to keep calls and events for, e.g. "infer.*,identity.whoami" -- a collection kept by any call keeps its find and events too'),
+    name: z.string().regex(/^[a-z][a-zA-Z0-9]{0,40}$/).optional().describe('What the client is called instead of its host: "team" exports teamApi -- the same code for every mesh a starter is deployed to'),
 });
 
 /**
@@ -92,7 +93,7 @@ export class GenerateCommand extends BaseCommand {
             }
         }
 
-        const source = renderClient(filteredDescriptor.host, filteredDescriptor, onlyOptions);
+        const source = renderClient(args.name ?? filteredDescriptor.host, filteredDescriptor, onlyOptions);
         await fs.mkdir(path.dirname(args.out), { recursive: true });
         await fs.writeFile(args.out, source);
         this.logger.info(`Wrote ${args.out} (${source.length} bytes, ${filteredDescriptor.calls.length} calls from ${filteredDescriptor.host}).`);
