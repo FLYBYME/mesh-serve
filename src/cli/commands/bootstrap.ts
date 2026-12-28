@@ -97,6 +97,11 @@ export class BootstrapCommand extends BaseCommand {
         const registry = node.getProvider<IServiceRegistry>('registry');
         await registry.waitForNodes(2);
 
+        // Seeing the node is not yet knowing what it runs: its catalog arrives a beat later. Run unattended
+        // (flags and MESH_BOOTSTRAP_PASSWORD, no wizard) the first call went out before it did, and failed with
+        // "no node advertises domain serve" every time (12-28, a team mesh's bootstrap in its own deployment).
+        await registry.waitForTool('serve.corePart.load', 60000);
+
         return { broker, mesh: node };
     }
 
