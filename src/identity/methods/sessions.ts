@@ -16,7 +16,7 @@ export async function endSessions(ctx: IServiceContext, userId: string, reason: 
 
 /** True when the account is gone or suspended: nothing it holds -- ticket or api token -- acts for it. */
 export async function accountStopped(ctx: IServiceContext, userId: string): Promise<boolean> {
-    const user = await ctx.db('identity.user').findOne({ query: { id: userId } });
+    const user = await ctx.db('identity.user').resolve({ id: userId });
 
     return user === undefined || user.suspendedAt !== undefined;
 }
